@@ -1,7 +1,8 @@
 <html>
 <head>
+    <meta charset="utf-8">
     <title>Thermomix Henryka</title>
-    <link href="{{ url_for('static', path='/styles.css') }}" rel="stylesheet">
+    <link href="{{ static_url('/styles.css') }}" rel="stylesheet">
 </head>
 <body>
     <div class="container">
@@ -9,12 +10,15 @@
     <button id="start">Włącz odczyt w czasie rzeczywistym</button>
     <button id="stop">Wyłącz odczyt</button>
     <h2>Status:</h2>
-    <div id="status">wyłączony</div>
+    <div id="status">wyłączony (ostatnie zapisane odczyty)</div>
 
     <h2>Schemat:</h2>
-    <div class="dashboard" style="background-image: url({{ url_for('static', path='/dashboard_2.jpg') }})">
+    <p class="hint">Kliknij w czujnik, aby zobaczyć wykres historii.</p>
+    <div class="dashboard" style="background-image: url({{ static_url('/dashboard_2.jpg') }})">
         {% for name, data in devices.items() %}
-            <div class="measurement" style="left: {{ data.x }}px; bottom: {{ data.y }}px">
+            <div class="measurement" style="left: {{ data.x }}px; bottom: {{ data.y }}px"
+                 data-address="{{ data['address'] }}" data-name="{{ name }}"
+                 title="Czujnik {{ name }} - kliknij, aby zobaczyć wykres">
                 <strong>
                     <span id="measure-{{ data['address'] }}">brak</span>
                 </strong>
@@ -24,9 +28,42 @@
 
     <h2>Logi {{ watchdog_service }}:</h2>
     <pre class="logs" id="watchdog-logs">{{ watchdog_logs }}</pre>
+    </div>
+
+    <div class="modal-backdrop" id="modal" hidden>
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <button class="modal-close" id="modal-close" aria-label="Zamknij">&times;</button>
+            <h2 id="modal-title">Czujnik</h2>
+            <div class="ranges" id="ranges">
+                <button data-hours="6">6 h</button>
+                <button data-hours="24" class="active">24 h</button>
+                <button data-hours="168">7 dni</button>
+                <button data-hours="720">30 dni</button>
+            </div>
+            <div class="stats" id="stats"></div>
+            <div class="chart-wrap">
+                <svg id="chart" viewBox="0 0 900 360"></svg>
+                <div class="chart-tooltip" id="chart-tooltip" hidden></div>
+            </div>
+        </div>
+    </div>
 
     <script type="text/javascript">
+        const LOG_INTERVAL_S = 60;
         let nIntervId;
+        let latestIntervId;
+
+        // ---------- real-time and logged readings ----------
+
+        function setMeasure(address, text, title, stale) {
+            const el = document.getElementById("measure-" + address);
+            if (!el) return;
+            el.innerHTML = text;
+            const box = el.closest(".measurement");
+            box.classList.toggle("stale", !!stale);
+            box.title = "Czujnik " + box.dataset.name +
+                (title ? " - zapis " + title : "") + " - kliknij, aby zobaczyć wykres";
+        }
 
         function start() {
             // check if an interval has already been set up
@@ -42,6 +79,7 @@
             fetch(url)
                 .then(res => res.json())
                 .then(out => {
+                    if (!nIntervId) return;
                     if (out.detail) {
                         document.getElementById("status").innerHTML = "Error: " + out.detail;
                         return;
@@ -49,8 +87,7 @@
 
                     document.getElementById("status").innerHTML = "OK";
                     for (let key in out) {
-                        document.getElementById("measure-" + out[key].address).innerHTML =
-                            out[key].value + ' ºC';
+                        setMeasure(out[key].address, out[key].value + ' ºC');
                     }
                 })
                 .catch(err => {
@@ -59,19 +96,251 @@
                 });
         }
 
+        function loadLatest() {
+            if (nIntervId) return;  // real-time mode has priority
+            fetch('/latest')
+                .then(res => res.json())
+                .then(out => {
+                    if (nIntervId) return;
+                    const now = Date.now() / 1000;
+                    let newest = 0;
+                    for (let address in out) {
+                        const r = out[address];
+                        newest = Math.max(newest, r.ts);
+                        setMeasure(address, r.value + ' ºC', formatDateTime(r.ts),
+                                   now - r.ts > 3 * LOG_INTERVAL_S);
+                    }
+                    document.getElementById("status").innerHTML = newest
+                        ? "wyłączony (ostatni zapis: " + formatDateTime(newest) + ")"
+                        : "wyłączony (brak zapisanych odczytów)";
+                })
+                .catch(err => console.error(err));
+        }
+
         function stop() {
             clearInterval(nIntervId);
             // release our intervalID from the variable
             nIntervId = null;
             document.getElementById("status").innerHTML = "wyłączony";
+            loadLatest();
         }
+
+        // ---------- formatting ----------
+
+        const pad = n => String(n).padStart(2, "0");
+        function formatTime(ts) {
+            const d = new Date(ts * 1000);
+            return pad(d.getHours()) + ":" + pad(d.getMinutes());
+        }
+        function formatDate(ts) {
+            const d = new Date(ts * 1000);
+            return pad(d.getDate()) + "." + pad(d.getMonth() + 1);
+        }
+        function formatDateTime(ts) {
+            return formatDate(ts) + " " + formatTime(ts);
+        }
+
+        // ---------- modal with chart ----------
+
+        const modal = document.getElementById("modal");
+        const chart = document.getElementById("chart");
+        const tooltip = document.getElementById("chart-tooltip");
+        const SVG_NS = "http://www.w3.org/2000/svg";
+        const W = 900, H = 360, PAD = {left: 50, right: 15, top: 15, bottom: 30};
+        let current = {address: null, hours: 24, data: null};
+
+        function openModal(address, name) {
+            current.address = address;
+            document.getElementById("modal-title").textContent =
+                "Czujnik " + name + " (adres " + address + ")";
+            modal.hidden = false;
+            loadHistory();
+        }
+
+        function closeModal() {
+            modal.hidden = true;
+            current.address = null;
+        }
+
+        function loadHistory(refresh) {
+            const address = current.address, hours = current.hours;
+            if (!refresh) {
+                current.data = null;
+                chart.innerHTML = "";
+                tooltip.hidden = true;
+                document.getElementById("stats").textContent = "Ładowanie...";
+            }
+            fetch('/history/' + address + '?hours=' + hours)
+                .then(res => res.json())
+                .then(data => {
+                    if (current.address !== address || current.hours !== hours) return;
+                    current.data = data;
+                    renderStats(data);
+                    renderChart(data);
+                    tooltip.hidden = true;
+                })
+                .catch(err => {
+                    document.getElementById("stats").textContent = "Błąd: " + err;
+                });
+        }
+
+        function renderStats(data) {
+            const pts = data.points;
+            const el = document.getElementById("stats");
+            if (!pts.length) {
+                el.textContent = "Brak zapisanych odczytów w tym okresie.";
+                return;
+            }
+            const min = Math.min(...pts.map(p => p.min));
+            const max = Math.max(...pts.map(p => p.max));
+            const last = pts[pts.length - 1];
+            el.innerHTML =
+                "Ostatni: <strong>" + last.value.toFixed(1) + " ºC</strong> (" + formatDateTime(last.ts) + ")" +
+                " &nbsp;·&nbsp; Min: <strong>" + min.toFixed(1) + " ºC</strong>" +
+                " &nbsp;·&nbsp; Max: <strong>" + max.toFixed(1) + " ºC</strong>";
+        }
+
+        function svg(tag, attrs, text) {
+            const el = document.createElementNS(SVG_NS, tag);
+            for (let k in attrs) el.setAttribute(k, attrs[k]);
+            if (text !== undefined) el.textContent = text;
+            chart.appendChild(el);
+            return el;
+        }
+
+        function niceStep(range, ticks) {
+            const raw = range / ticks;
+            const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+            const n = raw / mag;
+            return (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * mag;
+        }
+
+        function renderChart(data) {
+            chart.innerHTML = "";
+            const pts = data.points;
+            if (!pts.length) return;
+
+            let lo = Math.min(...pts.map(p => p.min));
+            let hi = Math.max(...pts.map(p => p.max));
+            if (hi - lo < 1) { lo -= 0.5; hi += 0.5; }
+            const yStep = niceStep(hi - lo, 5);
+            lo = Math.floor(lo / yStep) * yStep;
+            hi = Math.ceil(hi / yStep) * yStep;
+
+            const x = ts => PAD.left + (ts - data.from) / (data.to - data.from) * (W - PAD.left - PAD.right);
+            const y = v => H - PAD.bottom - (v - lo) / (hi - lo) * (H - PAD.top - PAD.bottom);
+
+            // horizontal grid + y labels
+            for (let v = lo; v <= hi + yStep / 2; v += yStep) {
+                svg("line", {x1: PAD.left, x2: W - PAD.right, y1: y(v), y2: y(v), class: "grid"});
+                svg("text", {x: PAD.left - 6, y: y(v) + 4, class: "axis", "text-anchor": "end"},
+                    (+v.toFixed(2)).toString());
+            }
+
+            // x labels
+            const span = data.to - data.from;
+            const xStep = span <= 6 * 3600 ? 3600 : span <= 24 * 3600 ? 3 * 3600
+                        : span <= 7 * 86400 ? 86400 : 5 * 86400;
+            const tzOffset = new Date().getTimezoneOffset() * 60;
+            let t = Math.ceil((data.from - tzOffset) / xStep) * xStep + tzOffset;
+            for (; t <= data.to; t += xStep) {
+                svg("line", {x1: x(t), x2: x(t), y1: PAD.top, y2: H - PAD.bottom, class: "grid"});
+                svg("text", {x: x(t), y: H - 10, class: "axis", "text-anchor": "middle"},
+                    xStep >= 86400 ? formatDate(t) : formatTime(t));
+            }
+
+            // min-max band and average line, broken on gaps in data
+            const gap = 3 * data.bucket;
+            let segments = [[]];
+            pts.forEach((p, i) => {
+                if (i > 0 && p.ts - pts[i - 1].ts > gap) segments.push([]);
+                segments[segments.length - 1].push(p);
+            });
+            for (const seg of segments) {
+                if (data.bucket > LOG_INTERVAL_S && seg.length > 1) {
+                    const top = seg.map(p => x(p.ts) + "," + y(p.max));
+                    const bottom = seg.slice().reverse().map(p => x(p.ts) + "," + y(p.min));
+                    svg("polygon", {points: top.concat(bottom).join(" "), class: "band"});
+                }
+                if (seg.length === 1) {
+                    svg("circle", {cx: x(seg[0].ts), cy: y(seg[0].value), r: 2, class: "dot"});
+                } else {
+                    svg("polyline", {points: seg.map(p => x(p.ts) + "," + y(p.value)).join(" "),
+                                     class: "line"});
+                }
+            }
+
+            current.scale = {x, y};
+            current.cursor = svg("line", {class: "cursor", y1: PAD.top, y2: H - PAD.bottom,
+                                          x1: -10, x2: -10});
+            current.marker = svg("circle", {class: "marker", r: 4, cx: -10, cy: -10});
+        }
+
+        function onChartMove(e) {
+            const data = current.data;
+            if (!data || !data.points.length || !current.scale) return;
+            const rect = chart.getBoundingClientRect();
+            const px = (e.clientX - rect.left) / rect.width * W;
+            const ts = data.from + (px - PAD.left) / (W - PAD.left - PAD.right) * (data.to - data.from);
+            let best = data.points[0];
+            for (const p of data.points) {
+                if (Math.abs(p.ts - ts) < Math.abs(best.ts - ts)) best = p;
+            }
+            const cx = current.scale.x(best.ts), cy = current.scale.y(best.value);
+            current.cursor.setAttribute("x1", cx);
+            current.cursor.setAttribute("x2", cx);
+            current.marker.setAttribute("cx", cx);
+            current.marker.setAttribute("cy", cy);
+
+            let text = formatDateTime(best.ts) + ": <strong>" + best.value.toFixed(1) + " ºC</strong>";
+            if (data.bucket > LOG_INTERVAL_S) {
+                text += "<br>min " + best.min.toFixed(1) + " / max " + best.max.toFixed(1);
+            }
+            tooltip.innerHTML = text;
+            tooltip.hidden = false;
+            const left = cx / W * rect.width;
+            tooltip.style.left = Math.min(left + 12, rect.width - tooltip.offsetWidth) + "px";
+            tooltip.style.top = Math.max(cy / H * rect.height - 45, 0) + "px";
+        }
+
+        chart.addEventListener("mousemove", onChartMove);
+        chart.addEventListener("mouseleave", () => {
+            tooltip.hidden = true;
+            if (current.cursor) {
+                current.cursor.setAttribute("x1", -10);
+                current.cursor.setAttribute("x2", -10);
+                current.marker.setAttribute("cx", -10);
+            }
+        });
+
+        document.querySelectorAll(".measurement").forEach(el => {
+            el.addEventListener("click", () => openModal(el.dataset.address, el.dataset.name));
+        });
+        document.querySelectorAll("#ranges button").forEach(btn => {
+            btn.addEventListener("click", () => {
+                document.querySelectorAll("#ranges button").forEach(b => b.classList.remove("active"));
+                btn.classList.add("active");
+                current.hours = +btn.dataset.hours;
+                loadHistory();
+            });
+        });
+        document.getElementById("modal-close").addEventListener("click", closeModal);
+        modal.addEventListener("click", e => { if (e.target === modal) closeModal(); });
+        document.addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) closeModal(); });
+
+        // refresh open chart with new logged points
+        setInterval(() => { if (current.address !== null) loadHistory(true); }, LOG_INTERVAL_S * 1000);
+
+        // ---------- init ----------
 
         const logs = document.getElementById("watchdog-logs");
         logs.scrollTop = logs.scrollHeight;
 
         document.getElementById("start").addEventListener("click", start);
         document.getElementById("stop").addEventListener("click", stop);
+
+        loadLatest();
+        latestIntervId = setInterval(loadLatest, LOG_INTERVAL_S * 1000);
     </script>
-    </div>
 </body>
 </html>

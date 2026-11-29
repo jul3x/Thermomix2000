@@ -1,0 +1,16 @@
+# thermomix_logger.service
+[Unit]
+Description=Thermomix readings logger
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/srv/
+ExecStart=/usr/bin/python3 -m thermomix.logger
+User=root
+Group=root
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

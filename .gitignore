@@ -161,3 +161,6 @@ cython_debug/
 
 */config.py
 */static/dashboard.jpg
+*.db
+*.db-wal
+*.db-shm

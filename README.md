@@ -17,7 +17,17 @@ Debian Bookworm with Python 3.11 tested.
 6. Provide htpasswd file in `/etc/nginx/` to have basic auth features.
 7. Use config_template.py to create config.py with map of devices.
 8. Provide dashboard.jpg file in `static` directory with central heating system schema.
-9. Serve application (possibly as a daemon) using `gunicorn -k uvicorn.workers.UvicornWorker thermomix.serve:app``
+9. Serve application (possibly as a daemon) using `gunicorn -k uvicorn.workers.UvicornWorker thermomix.serve:app`
+10. Deploy readings logger daemon as `thermomix_logger.service` (`deployment/thermomix_logger.service`).
+
+## Readings history
+
+`thermomix.logger` saves readings of all sensors once a minute (`LOG_INTERVAL`) to SQLite
+database (`DB_PATH`, default `thermomix/readings.db`) and removes readings older
+than `RETENTION_DAYS` (default 30). Run it from `/srv` with `python3 -m thermomix.logger`.
+
+The web app shows the latest saved readings on the schema and a chart of the history
+after clicking on a sensor. Endpoints: `/latest`, `/history/<address>?hours=24`.
 
 ## AC Watchdog usage
 

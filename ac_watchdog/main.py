@@ -34,9 +34,9 @@ def get_io_state():
 
 
 def _get_io_state():
-    instrument = minimalmodbus.Instrumenti(USB_DEVICE,
-                                          1,
-                                          mode=minimalmodbus.MODE_RTU)
+    instrument = minimalmodbus.Instrument(USB_DEVICE,
+                                         1,
+                                         mode=minimalmodbus.MODE_RTU)
 
     instrument.serial.baudrate = 9600
     instrument.serial.bytesize = 8

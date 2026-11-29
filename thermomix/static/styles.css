@@ -63,3 +63,138 @@ h2 {
     background-color: rgb(10, 20, 20);
     border: 1px solid #555555;
 }
+
+.measurement {
+    cursor: pointer;
+}
+
+.measurement:hover {
+    border-color: rgb(200, 250, 250);
+    background-color: rgba(40, 60, 60, 0.9);
+}
+
+.measurement.stale {
+    opacity: 0.5;
+}
+
+.hint {
+    font-size: 13px;
+    opacity: 0.7;
+}
+
+button.active {
+    border-color: rgb(200, 250, 250);
+    background-color: rgb(40, 60, 60);
+}
+
+/* modal with chart */
+
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: rgba(0, 0, 0, 0.7);
+}
+
+.modal-backdrop[hidden] {
+    display: none;
+}
+
+.modal {
+    position: relative;
+    width: 960px;
+    max-width: calc(100% - 32px);
+    padding: 20px;
+    box-sizing: border-box;
+    text-align: center;
+    background-color: rgb(20, 30, 30);
+    border: 1px solid rgb(100, 120, 120);
+}
+
+.modal h2 {
+    margin-top: 0;
+}
+
+.modal-close {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    margin: 0;
+    padding: 2px 10px;
+    font-size: 20px;
+}
+
+.stats {
+    margin: 10px 0;
+    font-size: 14px;
+}
+
+.chart-wrap {
+    position: relative;
+}
+
+#chart {
+    display: block;
+    width: 100%;
+    height: auto;
+    background-color: rgb(10, 20, 20);
+    border: 1px solid #555555;
+}
+
+#chart .grid {
+    stroke: rgba(200, 250, 250, 0.12);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+#chart .axis {
+    fill: rgba(200, 250, 250, 0.7);
+    font-size: 11px;
+}
+
+#chart .line {
+    fill: none;
+    stroke: rgb(255, 160, 60);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+
+#chart .band {
+    fill: rgba(255, 160, 60, 0.2);
+    stroke: none;
+}
+
+#chart .dot,
+#chart .marker {
+    fill: rgb(255, 160, 60);
+}
+
+#chart .marker {
+    stroke: rgb(230, 250, 250);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+}
+
+#chart .cursor {
+    stroke: rgba(200, 250, 250, 0.5);
+    stroke-width: 1;
+    vector-effect: non-scaling-stroke;
+}
+
+.chart-tooltip {
+    position: absolute;
+    padding: 4px 8px;
+    font-size: 12px;
+    white-space: nowrap;
+    pointer-events: none;
+    text-align: left;
+    background-color: rgba(10, 20, 20, 0.95);
+    border: 1px solid rgb(100, 120, 120);
+}
+
+.chart-tooltip[hidden] {
+    display: none;
+}

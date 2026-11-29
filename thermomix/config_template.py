@@ -25,3 +25,8 @@ MODBUS_TIMEOUT = 1
 
 # Read value from device to presented value fraction
 MODBUS_FRAQ = 10.0
+
+# Periodic readings logger (python3 -m thermomix.logger)
+DB_PATH = '/var/lib/thermomix/readings.db'
+LOG_INTERVAL = 60  # seconds
+RETENTION_DAYS = 30
